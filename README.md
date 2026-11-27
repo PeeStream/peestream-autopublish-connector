@@ -1,4 +1,12 @@
+<p align="center">
+  <a href="https://peestream.com/go/github-autopublish" target="_blank" rel="noopener noreferrer">
+    <img src="assets/branding/peestream-logo-horizontal.svg" alt="PeeStream AutoPublish Connector" width="380" style="max-width: 100%;">
+  </a>
+</p>
+
 # PeeStream AutoPublish Connector (standalone)
+
+The official AutoPublish webhook receiver by **[PeeStream](https://peestream.com/go/github-autopublish)** (`peestream.com` / `peeplayer.com`) for every site that is not WordPress or DLE.
 
 Universal AutoPublish receiver for sites that are **not** WordPress or DLE:
 Joomla, KVS, custom CMS platforms, and headless/JAMstack front ends.
@@ -219,5 +227,5 @@ events are never replayed to PeeStream; this component only receives.
 
 - **License:** GNU General Public License v2 (GPLv2) - see `LICENSE`.
 - **Security policy:** see `SECURITY.md`. Report vulnerabilities privately; never put secrets or event payloads in a public Issue.
-- **Official support:** `https://peestream.com` or the WJunction support thread.
+- **Official support:** [peestream.com](https://peestream.com/go/github-autopublish) or the WJunction support thread.
 - **Release integrity:** `SHA256SUMS` lists the SHA-256 of the release archive `peestream-autopublish-connector_v1.0.0.tar.gz`. Download the asset from Releases into any directory, place `SHA256SUMS` beside it, and run `sha256sum -c SHA256SUMS`. Rebuild the archive locally with `scripts/build-release.sh` (byte-reproducible).
