@@ -295,6 +295,25 @@ class ConnectorProcessTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(payload["outcome"], "processed")
 
+    def test_mismatched_and_missing_site_id_rejected_with_403(self):
+        st1, p1 = self._send(sample_event(event_id="evt_wrong_site", site_id="site_other"))
+        self.assertEqual(st1, 403)
+        self.assertEqual(p1["error"], "invalid site_id")
+        st2, p2 = self._send(sample_event(event_id="evt_missing_site", site_id=""))
+        self.assertEqual(st2, 403)
+        self.assertEqual(p2["error"], "invalid site_id")
+        self.assertEqual(self.store.counts()["events"], 0)
+        self.assertFalse(os.path.exists(self.sink_dir))
+
+    def test_in_progress_event_dedupes_without_reexecuting(self):
+        event = sample_event(event_id="evt_inflight")
+        self.assertTrue(self.store.claim_event(event, "movie:tmdb:550"))
+        self.assertEqual(self.store.get_event("evt_inflight")["status"], "processing")
+        status, payload = self._send(event)
+        self.assertEqual(status, 200)
+        self.assertTrue(payload.get("duplicate"))
+        self.assertFalse(os.path.exists(self.sink_dir))
+
 
 class ShellActionTests(unittest.TestCase):
     def setUp(self):
@@ -353,6 +372,88 @@ class ShellActionTests(unittest.TestCase):
             status, _ = Connector(config, store).process(raw, signature.compute(SECRET, raw))
             self.assertEqual(status, 500)
             self.assertEqual(store.get_event("evt_fail")["status"], "failed")
+        finally:
+            store.close()
+
+    def test_failed_event_retries_and_succeeds_then_dedupes(self):
+        flag = os.path.join(self.tmp, "fail_once")
+        with open(flag, "w", encoding="utf-8") as fh:
+            fh.write("1")
+        script = os.path.join(self.tmp, "flaky.py")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write(
+                "import os, sys\n"
+                "flag = %r\n"
+                "if os.path.exists(flag):\n"
+                "    os.unlink(flag)\n"
+                "    raise SystemExit(2)\n"
+                "with open(%r, 'a') as f: f.write('ok\\n')\n"
+                % (flag, self.out)
+            )
+        config = ConnectorConfig.from_dict({
+            "site_id": "site_test001",
+            "server": {"host": "127.0.0.1", "port": 1, "webhook_secret": SECRET},
+            "actions": {"shell": {"enabled": True, "command": [sys.executable, script]}},
+        }, env={})
+        store = EventStore(os.path.join(self.tmp, "c.sqlite3"))
+        try:
+            conn = Connector(config, store)
+            raw = json.dumps(sample_event(event_id="evt_retry_ok")).encode()
+            sig = signature.compute(SECRET, raw)
+            # 1st attempt fails -> 500, status='failed'
+            s1, p1 = conn.process(raw, sig)
+            self.assertEqual(s1, 500)
+            self.assertEqual(p1["outcome"], "failed")
+            self.assertEqual(store.get_event("evt_retry_ok")["status"], "failed")
+            # 2nd attempt (retry) re-runs and succeeds -> 200, status='processed'
+            s2, p2 = conn.process(raw, sig)
+            self.assertEqual(s2, 200)
+            self.assertEqual(p2["outcome"], "processed")
+            self.assertEqual(store.get_event("evt_retry_ok")["status"], "processed")
+            # 3rd attempt is deduped -> 200 duplicate, no extra execution
+            s3, p3 = conn.process(raw, sig)
+            self.assertEqual(s3, 200)
+            self.assertTrue(p3.get("duplicate"))
+            with open(self.out, encoding="utf-8") as fh:
+                self.assertEqual(fh.read().splitlines(), ["ok"])
+        finally:
+            store.close()
+
+    def test_partial_event_retries_and_succeeds(self):
+        flag = os.path.join(self.tmp, "fail_partial")
+        with open(flag, "w", encoding="utf-8") as fh:
+            fh.write("1")
+        script = os.path.join(self.tmp, "flaky_partial.py")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write(
+                "import os\n"
+                "flag = %r\n"
+                "if os.path.exists(flag):\n"
+                "    os.unlink(flag)\n"
+                "    raise SystemExit(1)\n"
+                % flag
+            )
+        config = ConnectorConfig.from_dict({
+            "site_id": "site_test001",
+            "server": {"host": "127.0.0.1", "port": 1, "webhook_secret": SECRET},
+            "actions": {
+                "shell": {"enabled": True, "command": [sys.executable, script]},
+                "json_sink": {"enabled": True,
+                              "directory": os.path.join(self.tmp, "items"),
+                              "sqlite_path": os.path.join(self.tmp, "cat.sqlite3")},
+            },
+        }, env={})
+        store = EventStore(os.path.join(self.tmp, "c.sqlite3"))
+        try:
+            conn = Connector(config, store)
+            raw = json.dumps(sample_event(event_id="evt_partial_retry")).encode()
+            sig = signature.compute(SECRET, raw)
+            s1, p1 = conn.process(raw, sig)
+            self.assertEqual(s1, 500)
+            self.assertEqual(p1["outcome"], "partial")
+            s2, p2 = conn.process(raw, sig)
+            self.assertEqual(s2, 200)
+            self.assertEqual(p2["outcome"], "processed")
         finally:
             store.close()
 

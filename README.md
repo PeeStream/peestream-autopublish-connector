@@ -228,4 +228,4 @@ events are never replayed to PeeStream; this component only receives.
 - **License:** GNU General Public License v2 (GPLv2) - see `LICENSE`.
 - **Security policy:** see `SECURITY.md`. Report vulnerabilities privately; never put secrets or event payloads in a public Issue.
 - **Official support:** [peestream.com](https://peestream.com/go/github-autopublish) or the WJunction support thread.
-- **Release integrity:** `SHA256SUMS` lists the SHA-256 of the release archive `peestream-autopublish-connector_v1.0.0.tar.gz`. Download the asset from Releases into any directory, place `SHA256SUMS` beside it, and run `sha256sum -c SHA256SUMS`. Rebuild the archive locally with `scripts/build-release.sh` (byte-reproducible).
+- **Release integrity:** `SHA256SUMS` lists the SHA-256 of the release archive `peestream-autopublish-connector_v1.0.1.tar.gz`. Download the asset from Releases into any directory, place `SHA256SUMS` beside it, and run `sha256sum -c SHA256SUMS`. Rebuild the archive locally with `scripts/build-release.sh` (byte-reproducible).

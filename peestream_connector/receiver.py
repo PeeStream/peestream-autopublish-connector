@@ -14,6 +14,7 @@ Order of operations for every POST (contract v1.1, section 4):
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import time
@@ -23,7 +24,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from . import actions, signature
 from .config import ConnectorConfig
-from .store import DEDUPE, FAILED, PARTIAL, PROCESSED, EventStore
+from .store import DEDUPE, FAILED, IN_PROGRESS, PARTIAL, PROCESSED, EventStore
 
 log = logging.getLogger("peestream_connector")
 
@@ -87,13 +88,24 @@ class Connector:
                           reason="missing_event_id", event=event_name)
             return 400, {"status": "error", "error": "missing event_id"}
 
-        # Dedupe wins over the age window: a repeat of an event already handled is
-        # always answered 200 without work, even if it has since aged out.
+        incoming_site_id = str(event.get("site_id") or "").strip()
+        if self.config.site_id and (
+            not incoming_site_id
+            or not hmac.compare_digest(self.config.site_id, incoming_site_id)
+        ):
+            store.journal("rejected", event_id=event_id, event=event_name,
+                          remote_addr=remote_addr, http_status=403,
+                          reason="site_id_mismatch",
+                          detail={"got": incoming_site_id[:64]})
+            return 403, {"status": "error", "error": "invalid site_id"}
+
+        # Dedupe wins over the age window for completed or currently in-flight events.
+        # Failed and partial deliveries are NOT deduped so backend retries re-run them.
         existing = store.get_event(event_id)
-        if existing is not None:
+        if existing is not None and existing.get("status") in (PROCESSED, IN_PROGRESS):
             store.journal("dedupe", event_id=event_id, event=event_name,
                           remote_addr=remote_addr, http_status=200,
-                          reason="already_seen")
+                          reason="already_seen" if existing.get("status") == PROCESSED else "in_progress")
             return 200, {"status": "ok", "event_id": event_id, "duplicate": True}
 
         occurred = parse_occurred_at(event.get("occurred_at"))

@@ -1,6 +1,6 @@
 """PeeStream AutoPublish standalone connector (universal webhook receiver)."""
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 from .config import ConfigError, ConnectorConfig  # noqa: F401
 

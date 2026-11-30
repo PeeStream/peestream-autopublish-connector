@@ -55,6 +55,7 @@ CREATE INDEX IF NOT EXISTS ix_journal_at ON journal(at);
 """
 
 DEDUPE = "dedupe"
+IN_PROGRESS = "processing"
 PROCESSED = "processed"
 PARTIAL = "partial"
 FAILED = "failed"
@@ -117,22 +118,33 @@ class EventStore:
     # ---------------------------------------------------------------- events
 
     def claim_event(self, event: Dict[str, Any], canonical_key: Optional[str]) -> bool:
-        """Insert the event id. ``True`` = this delivery owns the event (first sight).
+        """Insert or atomically re-claim a previously failed/partial event id.
 
-        The insert is ``INSERT OR IGNORE`` on the primary key, so concurrent
-        duplicate deliveries cannot both win - SQLite serialises the insert and
-        exactly one caller observes one row.
+        ``True`` = this delivery owns execution (first sight, or retry after a
+        ``failed`` / ``partial`` attempt). ``False`` = another delivery already
+        ``processed`` the event or is currently ``processing`` it.
         """
+        event_id = event.get("event_id")
+        now = utc_now_iso()
         with self._lock:
-            cursor = self._conn().execute(
+            conn = self._conn()
+            cursor = conn.execute(
                 "INSERT OR IGNORE INTO events(event_id,event,occurred_at,site_id,kind,"
                 "canonical_key,received_at,status,result_json) VALUES(?,?,?,?,?,?,?,?,NULL)",
-                (event.get("event_id"), str(event.get("event") or ""),
+                (event_id, str(event.get("event") or ""),
                  event.get("occurred_at"), event.get("site_id"), event.get("kind"),
-                 canonical_key, utc_now_iso(), PROCESSED),
+                 canonical_key, now, IN_PROGRESS),
             )
-            self._conn().commit()
-            return cursor.rowcount == 1
+            if cursor.rowcount == 1:
+                conn.commit()
+                return True
+            retry_cursor = conn.execute(
+                "UPDATE events SET status=?, received_at=?, result_json=NULL "
+                "WHERE event_id=? AND status IN (?, ?)",
+                (IN_PROGRESS, now, event_id, FAILED, PARTIAL),
+            )
+            conn.commit()
+            return retry_cursor.rowcount == 1
 
     def finish_event(self, event_id: str, status: str, result: Dict[str, Any]) -> None:
         with self._lock:
